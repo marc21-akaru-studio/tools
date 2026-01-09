@@ -11,7 +11,7 @@
 <body>
     <input class = "inputbox" style="width: calc(100% - 10em);" type="text" id="text" placeholder="輸入網址或文字">
     <button class = "button" style="height: 2.5em;width: 9em;" id="generate">產生QR Code</button><br>
-    <canvas id="qrcode"></canvas>
+    <canvas id="qrcode" style="maxwidth: 90%;"></canvas>
 
     <script src="js/qrious.min.js"></script>
     <script>
@@ -26,4 +26,5 @@
         });
     </script>
 </body>
+
 </html>
