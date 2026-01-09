@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0,">
+    <meta http-equiv="Content-Type" content="text/html;charset=UTF-8" />
+    <title>QR Code Generator</title>
+        <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+    <input class = "inputbox" style="width: calc(100% - 10em);" type="text" id="text" placeholder="輸入網址或文字">
+    <button class = "button" style="height: 2.5em;width: 9em;" id="generate">產生QR Code</button><br>
+    <canvas id="qrcode"></canvas>
+
+    <script src="js/qrious.min.js"></script>
+    <script>
+        const qr = new QRious({
+            element: document.getElementById('qrcode'),
+            size: 400
+        });
+
+        document.getElementById('generate').addEventListener('click', () => {
+            const text = document.getElementById('text').value;
+            qr.set({ value: text });
+        });
+    </script>
+</body>
+</html>
