@@ -9,12 +9,17 @@
         <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
-    <input class = "inputbox" style="width: calc(100% - 10em);" type="text" id="text" placeholder="輸入網址或文字">
-    <button class = "button" style="height: 2.5em;width: 9em;" id="generate">產生QR Code</button><br>
-    <canvas id="qrcode" style="maxwidth: 90%;"></canvas>
+    <input class="inputbox" style="width: calc(100% - 10em);" type="text" id="text" placeholder="輸入網址或文字">
+    <button class="button" style="height: 2.5em;width: 9em;" id="generate">產生QR Code</button><br>
+    <canvas id="qrcode" style="max-width: 80%;"></canvas>
 
     <script src="js/qrious.min.js"></script>
     <script>
+        function toUtf8(str) {
+            const bytes = new TextEncoder().encode(str);
+            return Array.from(bytes, byte => String.fromCharCode(byte)).join('');
+        }
+
         const qr = new QRious({
             element: document.getElementById('qrcode'),
             size: 400
@@ -22,7 +27,8 @@
 
         document.getElementById('generate').addEventListener('click', () => {
             const text = document.getElementById('text').value;
-            qr.set({ value: text });
+            // 修改：先呼叫 toUtf8(text) 再設定給 qr
+            qr.set({ value: toUtf8(text) });
         });
     </script>
 </body>
