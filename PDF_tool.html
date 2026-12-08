@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF 合併與分割</title>
+<style>
+:root{
+  --bg:#e9eaec; --panel:#fff; --ink:#16171a; --soft:#5d6168; --line:#d3d5d9;
+  --accent:#ff4f00; --accent-ink:#fff; --sel:#fff1ea; --bad:#c62828; --ok:#1b7a3d;
+  --shadow:0 1px 2px rgba(0,0,0,.06),0 4px 14px rgba(0,0,0,.05);
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#141517;--panel:#1e2023;--ink:#e8e8ea;--soft:#9a9ea6;--line:#34373c;--sel:#3a2418;--bad:#ff6b6b;--ok:#5fd38a;--shadow:none}
+}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Segoe UI","Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* ── 頁首與頁籤 ── */
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding:14px max(3vw,16px);border-bottom:1px solid var(--line);background:var(--panel)}
+.top h1{margin:0;font-size:22px;letter-spacing:.02em}
+.tabs{display:inline-flex;background:var(--bg);border-radius:10px;padding:4px;gap:4px}
+.tabs button{border:0;background:none;padding:8px 22px;border-radius:7px;font-weight:600;color:var(--soft);min-height:40px}
+.tabs button[aria-selected=true]{background:var(--accent);color:var(--accent-ink)}
+
+/* ── 主版面：左操作、右預覽 ── */
+.wrap{display:grid;grid-template-columns:minmax(300px,430px) minmax(0,1fr);gap:20px;padding:20px max(3vw,16px);align-items:start}
+.side{display:flex;flex-direction:column;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;box-shadow:var(--shadow)}
+
+.drop{border:2px dashed var(--line);border-radius:12px;background:var(--panel);padding:26px 16px;text-align:center;cursor:pointer;transition:border-color .15s,background .15s}
+.drop:hover,.drop.over{border-color:var(--accent);background:var(--sel)}
+.drop-main{margin:0;font-weight:700;font-size:17px}
+.drop-sub{margin:4px 0 0;color:var(--soft);font-size:14px}
+.drop-sub u{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+
+.panel{display:flex;flex-direction:column;gap:14px}
+.panel[hidden]{display:none}
+.chk{display:flex;align-items:center;gap:8px;font-size:15px;cursor:pointer}
+.chk input{width:18px;height:18px;accent-color:var(--accent)}
+.listhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:14px;color:var(--soft)}
+.link{border:0;background:none;color:var(--accent);padding:4px 0;font-size:14px}
+.link:disabled{color:var(--soft);opacity:.5;cursor:default}
+
+/* 檔案列表 */
+.files{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.files:empty::before{content:"拖曳進來的 PDF 會列在這裡，可拖曳調整順序";display:block;padding:18px;text-align:center;color:var(--soft);font-size:14px;border:1px dashed var(--line);border-radius:10px}
+.file{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 4px;background:var(--panel);border:1px solid var(--line);border-radius:10px;cursor:pointer;user-select:none;-webkit-user-select:none;transition:box-shadow .15s}
+.file.sel{border-color:var(--accent);background:var(--sel)}
+.file.bad .meta{color:var(--bad)}
+.file.dragging{box-shadow:0 8px 24px rgba(0,0,0,.18);border-color:var(--accent);position:relative;z-index:2;cursor:grabbing}
+.grip{flex:none;display:grid;place-items:center;width:28px;height:40px;color:var(--soft);cursor:grab;touch-action:none}
+.num{flex:none;width:24px;text-align:right;font-variant-numeric:tabular-nums;color:var(--soft);font-size:14px}
+.info{flex:1;display:flex;flex-direction:column;line-height:1.3}
+.nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:15px}
+.meta{font-size:13px;color:var(--soft)}
+.del{flex:none;width:36px;height:36px;border:0;border-radius:8px;background:none;font-size:22px;line-height:1;color:var(--soft)}
+.del:hover{background:var(--bg);color:var(--bad)}
+body.sorting,body.sorting *{cursor:grabbing!important}
+
+/* 表單欄位 */
+.field{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}
+.namebox{display:flex;align-items:center;border:1px solid var(--line);border-radius:8px;background:var(--panel);overflow:hidden}
+.namebox:focus-within{border-color:var(--accent)}
+.namebox input,.field>input{flex:1;border:0;background:transparent;padding:10px 12px;font-size:16px;font-weight:400;outline:none}
+.field>input{border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.field>input:focus{border-color:var(--accent)}
+.field>input.err{border-color:var(--bad)}
+.namebox span{padding:0 12px;color:var(--soft);font-weight:400}
+.hint{margin:-6px 0 0;font-size:13px;color:var(--soft)}
+.hint.err{color:var(--bad)}
+.opts{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:15px}
+.opts legend{font-size:14px;font-weight:600;padding:0;margin-bottom:4px}
+.opts label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.opts input{width:18px;height:18px;accent-color:var(--accent)}
+.splitfile{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:15px}
+.splitfile.empty{color:var(--soft);justify-content:center;border-style:dashed}
+.splitfile .info{flex:1}
+
+.primary{border:0;border-radius:10px;background:var(--accent);color:var(--accent-ink);font-weight:700;padding:12px;min-height:48px;font-size:16px}
+.primary:disabled{background:var(--line);color:var(--soft);cursor:not-allowed}
+
+.status{font-size:14px;min-height:1.5em}
+.status.warn{color:var(--bad)}
+.status.ok{color:var(--ok)}
+.status.busy{color:var(--soft)}
+.results{display:flex;flex-direction:column;gap:6px}
+.results:empty{display:none}
+.results h2{margin:0 0 4px;font-size:15px}
+.dl{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 12px;border-radius:8px;background:var(--sel);color:var(--ink);text-decoration:none;border:1px solid var(--accent);font-size:15px}
+.dl b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.dl span{flex:none;color:var(--soft);font-size:13px;white-space:nowrap}
+.results .primary{margin-top:4px}
+
+/* ── 預覽窗格 ── */
+.preview{position:sticky;top:12px;height:calc(100vh - 24px);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+.pvhead{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.pvhead strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.pvhead #pvMeta{color:var(--soft);font-size:14px;white-space:nowrap}
+.zoom{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--soft)}
+.zoom input{width:120px;accent-color:var(--accent)}
+.pages{flex:1;overflow:auto;padding:16px;background:var(--bg);display:grid;grid-template-columns:repeat(auto-fill,minmax(min(var(--thumb,260px),100%),1fr));gap:16px;align-content:start}
+.empty-pv{grid-column:1/-1;margin:auto;padding:60px 10px;color:var(--soft);text-align:center}
+.pg{margin:0;position:relative;display:flex;flex-direction:column;gap:6px}
+.pg .sheet{position:relative;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.18);border-radius:2px;overflow:hidden}
+.pg canvas{display:block;width:100%;height:100%}
+.pg figcaption{text-align:center;font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}
+.pg .tag{position:absolute;top:6px;left:6px;background:var(--accent);color:#fff;font-size:12px;font-weight:700;padding:2px 8px;border-radius:20px}
+.pg.out .sheet{opacity:.35}
+.pg.in .sheet{outline:3px solid var(--accent);outline-offset:-1px}
+
+@media (max-width:860px){
+  .wrap{grid-template-columns:minmax(0,1fr)}
+  .preview{position:static;height:75vh}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>PDF 合併／分割</h1>
+  <nav class="tabs" role="tablist" aria-label="任務">
+    <button role="tab" id="tabMerge" data-mode="merge" aria-selected="true">合併</button>
+    <button role="tab" id="tabSplit" data-mode="split" aria-selected="false">分割</button>
+  </nav>
+</header>
+
+<main class="wrap">
+  <section class="side">
+    <div id="drop" class="drop" tabindex="0" role="button" aria-label="加入 PDF 檔案">
+      <p class="drop-main" id="dropMain">拖曳多個 PDF 到這裡</p>
+      <p class="drop-sub">或 <u>點這裡選擇檔案</u></p>
+      <input type="file" id="picker" accept="application/pdf,.pdf" multiple hidden>
+    </div>
+
+    <!-- 合併 -->
+    <div id="panelMerge" class="panel">
+      <label class="chk"><input type="checkbox" id="allowDup"> 重複的檔案也加入列表</label>
+      <div class="listhead"><span id="mergeSummary">尚未加入檔案</span><button id="clearAll" class="link" disabled>清除全部</button></div>
+      <ol id="fileList" class="files" aria-label="檔案列表（可拖曳排序）"></ol>
+      <label class="field">合併後的檔名
+        <span class="namebox"><input id="mergeName" value="合併檔案" autocomplete="off" spellcheck="false"><span>.pdf</span></span>
+      </label>
+      <button id="doMerge" class="primary" disabled>合併並下載</button>
+      <div id="mergeResults" class="results"></div>
+    </div>
+
+    <!-- 分割 -->
+    <div id="panelSplit" class="panel" hidden>
+      <div id="splitFile" class="splitfile empty">尚未選擇檔案</div>
+      <label class="field">頁碼範圍
+        <input id="ranges" placeholder="例：1-4　或　1-2,4,7" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="hint" id="rangeHint">以逗號分隔；「5-」表示第 5 頁到最後一頁。</p>
+      <fieldset class="opts">
+        <legend>輸出方式</legend>
+        <label><input type="radio" name="splitMode" value="each" checked> 每個範圍各存成一個檔案</label>
+        <label><input type="radio" name="splitMode" value="one"> 所有選取的頁面存成一個檔案</label>
+      </fieldset>
+      <label class="field">輸出檔名前綴
+        <span class="namebox"><input id="splitName" autocomplete="off" spellcheck="false"><span>_p…</span></span>
+      </label>
+      <button id="doSplit" class="primary" disabled>分割並下載</button>
+      <div id="splitResults" class="results"></div>
+    </div>
+
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+  </section>
+
+  <section class="preview" aria-label="預覽">
+    <div class="pvhead">
+      <strong id="pvTitle">預覽</strong><span id="pvMeta"></span>
+      <label class="zoom">縮放 <input type="range" id="zoom" min="140" max="700" step="20" value="260"></label>
+    </div>
+    <div id="pages" class="pages"><p class="empty-pv">點選左側的檔案，內容會顯示在這裡</p></div>
+  </section>
+</main>
+
+<!-- 函式庫：若要離線使用，把這三個檔案與下方 LIB 設定改成 ./js/ 路徑即可 -->
+<script src="./js/pdf-lib.min.js"></script>
+<script src="./js/pdf.min.js"></script>
+<script src="./js/jszip.min.js"></script>
+<script>
+{
+// ===== 設定 =====
+const LIB = {
+  pdfjsWorker: './js/pdf.worker.min.js',
+  cMapUrl:     'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/',          // 中日韓字型需要
+  fontUrl:     'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/standard_fonts/'
+};
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtSize = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+const fileKey = f => f.name + '|' + f.size;                 // 以「檔名＋大小」判定重複
+const baseName = n => n.replace(/\.pdf$/i, '');
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} }
+};
+const GRIP = '<svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor"><circle cx="3" cy="3" r="1.6"/><circle cx="9" cy="3" r="1.6"/><circle cx="3" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="3" cy="15" r="1.6"/><circle cx="9" cy="15" r="1.6"/></svg>';
+
+const state = { mode: 'merge', items: [], selected: null, split: null, seq: 0, busy: false };
+const urls = { merge: [], split: [] };
+
+// ===== 狀態訊息 =====
+let statusTimer = 0;
+function say(msg, kind = '') {
+  const s = $('status');
+  s.textContent = msg;
+  s.className = 'status ' + kind;
+  clearTimeout(statusTimer);
+  if (msg && kind !== 'busy') statusTimer = setTimeout(() => { s.textContent = ''; s.className = 'status'; }, 7000);
+}
+
+// ===== 函式庫檢查 =====
+const libsOk = !!(window.PDFLib && window.pdfjsLib);
+if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = LIB.pdfjsWorker;
+if (!libsOk) say('函式庫載入失敗：請確認網路連線，或 ./js/ 路徑是否正確。', 'warn');
+
+// ===== 讀取 PDF =====
+function newItem(file) {
+  return { id: ++state.seq, file, name: file.name, size: file.size, key: fileKey(file),
+           bytes: null, doc: null, pages: 0, loading: true, error: '' };
+}
+async function loadItem(it) {
+  try {
+    it.bytes = new Uint8Array(await it.file.arrayBuffer());
+    // pdf.js 會把資料轉移給 worker，所以傳複本，原始 bytes 留給 pdf-lib 用
+    it.doc = await pdfjsLib.getDocument({
+      data: it.bytes.slice(), cMapUrl: LIB.cMapUrl, cMapPacked: true,
+      standardFontDataUrl: LIB.fontUrl, isEvalSupported: false
+    }).promise;
+    it.pages = it.doc.numPages;
+  } catch (e) {
+    it.error = e && e.name === 'PasswordException' ? '有密碼保護，無法開啟' : '無法讀取（檔案可能已損毀）';
+  }
+  it.loading = false;
+  return it;
+}
+function dropItem(it) {
+  if (it && it.doc) { it.doc.destroy(); it.doc = null; }
+}
+
+async function addFiles(list) {
+  if (!libsOk) { say('函式庫未載入，無法處理檔案。', 'warn'); return; }
+  const files = [...list];
+  const pdfs = files.filter(isPdf);
+  const notPdf = files.length - pdfs.length;
+  if (!pdfs.length) { if (notPdf) say('只接受 PDF 檔案。', 'warn'); return; }
+
+  if (state.mode === 'split') {
+    await setSplitFile(pdfs[0]);
+    if (pdfs.length > 1) say('分割一次處理一個檔案，已使用「' + pdfs[0].name + '」。', 'warn');
+    return;
+  }
+
+  const allowDup = $('allowDup').checked;
+  const seen = new Set(state.items.map(i => i.key));
+  const added = [], dups = [];
+  for (const f of pdfs) {
+    const k = fileKey(f);
+    if (!allowDup && seen.has(k)) { dups.push(f.name); continue; }
+    seen.add(k);
+    const it = newItem(f);
+    state.items.push(it);
+    added.push(it);
+  }
+  if (added.length && state.selected == null) state.selected = added[0].id;
+  renderList();
+
+  const notes = [];
+  if (dups.length) notes.push('略過重複檔案：' + dups.join('、'));
+  if (notPdf) notes.push('略過 ' + notPdf + ' 個非 PDF 檔');
+  if (notes.length) say(notes.join('；'), 'warn');
+
+  for (const it of added) {
+    await loadItem(it);
+    if (!state.items.includes(it)) { dropItem(it); continue; }   // 讀取期間已被刪除
+    renderList();
+    if (it.id === state.selected) showPreview();
+  }
+}
+
+// ===== 合併：檔案列表 =====
+const ol = $('fileList');
+function renderList(focusId) {
+  ol.innerHTML = state.items.map((it, i) => {
+    const meta = it.loading ? '讀取中…' : it.error ? it.error : it.pages + ' 頁 · ' + fmtSize(it.size);
+    return `<li class="file${it.id === state.selected ? ' sel' : ''}${it.error ? ' bad' : ''}" data-id="${it.id}" tabindex="0" title="${esc(it.name)}">
+      <span class="grip" title="拖曳以調整順序">${GRIP}</span>
+      <span class="num">${i + 1}</span>
+      <span class="info"><span class="nm">${esc(it.name)}</span><span class="meta">${esc(meta)}</span></span>
+      <button class="del" type="button" aria-label="移除 ${esc(it.name)}" title="移除">×</button></li>`;
+  }).join('');
+  const n = state.items.length;
+  const total = state.items.reduce((s, it) => s + it.pages, 0);
+  $('mergeSummary').textContent = n ? `${n} 個檔案，共 ${total} 頁` : '尚未加入檔案';
+  $('clearAll').disabled = !n || state.busy;
+  $('doMerge').disabled = !n || state.busy || state.items.some(it => it.loading);
+  if (focusId != null) ol.querySelector(`[data-id="${focusId}"]`)?.focus();
+}
+function selectItem(id) {
+  if (state.selected === id) return;
+  state.selected = id;
+  for (const li of ol.children) li.classList.toggle('sel', +li.dataset.id === id);
+  showPreview();
+}
+function removeItem(id) {
+  const idx = state.items.findIndex(it => it.id === id);
+  if (idx < 0) return;
+  const [it] = state.items.splice(idx, 1);
+  dropItem(it);
+  if (state.selected === id) {
+    const next = state.items[idx] || state.items[idx - 1];
+    state.selected = next ? next.id : null;
+    showPreview();
+  }
+  renderList();
+}
+function moveItem(id, delta) {
+  const i = state.items.findIndex(it => it.id === id), j = i + delta;
+  if (i < 0 || j < 0 || j >= state.items.length) return;
+  [state.items[i], state.items[j]] = [state.items[j], state.items[i]];
+  renderList(id);
+}
+
+let suppressClick = false;
+ol.addEventListener('click', e => {
+  const li = e.target.closest('li.file');
+  if (!li || suppressClick) return;
+  const id = +li.dataset.id;
+  if (e.target.closest('.del')) removeItem(id); else selectItem(id);
+});
+ol.addEventListener('keydown', e => {
+  const li = e.target.closest('li.file');
+  if (!li || e.target !== li) return;
+  const id = +li.dataset.id;
+  if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); moveItem(id, e.key === 'ArrowUp' ? -1 : 1); }
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); (e.key === 'ArrowUp' ? li.previousElementSibling : li.nextElementSibling)?.focus(); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); const nb = li.nextElementSibling || li.previousElementSibling; removeItem(id); if (nb) ol.querySelector(`[data-id="${nb.dataset.id}"]`)?.focus(); }
+  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectItem(id); }
+});
+
+// 拖曳排序（Pointer Events，滑鼠可抓整列，觸控請抓左側握把）
+let drag = null;
+ol.addEventListener('pointerdown', e => {
+  const li = e.target.closest('li.file');
+  if (!li || state.busy || e.button > 0 || e.target.closest('.del')) return;
+  if (e.pointerType !== 'mouse' && !e.target.closest('.grip')) return;
+  drag = { li, pid: e.pointerId, y0: e.clientY, started: false };
+});
+function dragMove(e) {
+  if (!drag || e.pointerId !== drag.pid) return;
+  if (!drag.started) {
+    if (Math.abs(e.clientY - drag.y0) < 6) return;
+    drag.started = true;
+    drag.li.classList.add('dragging');
+    document.body.classList.add('sorting');
+  }
+  e.preventDefault();
+  let before = null;
+  for (const o of ol.children) {
+    if (o === drag.li) continue;
+    const r = o.getBoundingClientRect();
+    if (e.clientY < r.top + r.height / 2) { before = o; break; }
+  }
+  if (before !== drag.li.nextElementSibling && before !== drag.li) ol.insertBefore(drag.li, before);
+  [...ol.children].forEach((li, i) => { li.querySelector('.num').textContent = i + 1; });
+  // 靠近視窗邊緣時自動捲動
+  if (e.clientY < 50) window.scrollBy(0, -12);
+  else if (e.clientY > innerHeight - 50) window.scrollBy(0, 12);
+}
+function dragEnd(e) {
+  if (!drag || (e && e.pointerId !== drag.pid)) return;
+  const d = drag; drag = null;
+  if (!d.started) return;
+  document.body.classList.remove('sorting');
+  const order = [...ol.children].map(li => +li.dataset.id);
+  state.items.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  renderList();
+  suppressClick = true;
+  setTimeout(() => { suppressClick = false; }, 0);
+}
+window.addEventListener('pointermove', dragMove, { passive: false });
+window.addEventListener('pointerup', dragEnd);
+window.addEventListener('pointercancel', dragEnd);
+
+$('clearAll').addEventListener('click', () => {
+  state.items.forEach(dropItem);
+  state.items = [];
+  state.selected = null;
+  renderList();
+  clearResults('merge');
+  showPreview();
+});
+
+// ===== 輸出與下載 =====
+function cleanName(raw, fallback) {
+  let n = String(raw || '').trim().replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim();
+  return (n || fallback) + '.pdf';
+}
+function clearResults(mode) {
+  urls[mode].forEach(u => URL.revokeObjectURL(u));
+  urls[mode] = [];
+  $(mode + 'Results').innerHTML = '';
+}
+function makeLink(mode, name, blob) {
+  const url = URL.createObjectURL(blob);
+  urls[mode].push(url);
+  const a = document.createElement('a');
+  a.className = 'dl'; a.href = url; a.download = name;
+  a.innerHTML = `<b>${esc(name)}</b><span>${fmtSize(blob.size)} · 下載</span>`;
+  return a;
+}
+function showResults(mode, outputs, zipName) {
+  clearResults(mode);
+  const box = $(mode + 'Results');
+  const h = document.createElement('h2');
+  h.textContent = outputs.length > 1 ? `完成，共 ${outputs.length} 個檔案（若未自動下載請點選）` : '完成（若未自動下載請點選）';
+  box.append(h);
+  const links = outputs.map(o => makeLink(mode, o.name, new Blob([o.bytes], { type: 'application/pdf' })));
+  box.append(...links);
+  if (outputs.length > 1 && window.JSZip) {
+    const btn = document.createElement('button');
+    btn.className = 'primary'; btn.type = 'button'; btn.textContent = '全部打包成 ZIP 下載';
+    btn.addEventListener('click', async () => {
+      btn.disabled = true; btn.textContent = '打包中…';
+      const zip = new JSZip();
+      outputs.forEach(o => zip.file(o.name, o.bytes));
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const a = makeLink(mode, zipName, blob);
+      btn.replaceWith(a);
+      a.click();
+    });
+    box.append(btn);
+  }
+  // 依序觸發下載；多檔時只自動下載第一個，其餘由使用者點選或打包
+  links[0].click();
+}
+
+async function withBusy(fn) {
+  state.busy = true;
+  $('doMerge').disabled = $('doSplit').disabled = true;
+  try { await fn(); }
+  catch (e) { say(e.message || String(e), 'warn'); console.error(e); }
+  finally {
+    state.busy = false;
+    renderList();
+    updateSplitUI();
+  }
+}
+async function loadForEdit(it) {
+  try { return await PDFLib.PDFDocument.load(it.bytes); }
+  catch (e) {
+    const enc = /encrypt/i.test(e && e.message);
+    throw new Error(`「${it.name}」${enc ? '已加密，無法處理（請先移除保護）' : '無法解析'}`);
+  }
+}
+
+// ===== 合併 =====
+$('doMerge').addEventListener('click', () => withBusy(async () => {
+  const items = state.items;
+  const bad = items.filter(it => it.error);
+  if (bad.length) throw new Error('請先移除無法讀取的檔案：' + bad.map(b => b.name).join('、'));
+  clearResults('merge');
+  const out = await PDFLib.PDFDocument.create();
+  for (let i = 0; i < items.length; i++) {
+    say(`合併中 ${i + 1}/${items.length}：${items[i].name}`, 'busy');
+    const src = await loadForEdit(items[i]);
+    const pages = await out.copyPages(src, src.getPageIndices());
+    pages.forEach(p => out.addPage(p));
+  }
+  say('產生檔案中…', 'busy');
+  const name = cleanName($('mergeName').value, '合併檔案');
+  out.setTitle(baseName(name));
+  const bytes = await out.save();
+  showResults('merge', [{ name, bytes }], baseName(name) + '.zip');
+  say(`已合併 ${items.length} 個檔案，共 ${out.getPageCount()} 頁。`, 'ok');
+}));
+$('mergeName').addEventListener('keydown', e => { if (e.key === 'Enter' && !$('doMerge').disabled) $('doMerge').click(); });
+
+// ===== 分割 =====
+function parseRanges(str, max) {
+  const s = String(str)
+    .replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/[－—–~～〜至到]/g, '-')
+    .replace(/\s*-\s*/g, '-');
+  const tokens = s.split(/[,，、;；\s]+/).filter(Boolean);
+  if (!tokens.length) return { groups: [], error: '' };
+  const groups = [];
+  for (const t of tokens) {
+    let a, b;
+    let m = t.match(/^(\d+)$/);
+    if (m) a = b = +m[1];
+    else if ((m = t.match(/^(\d*)-(\d*)$/)) && (m[1] || m[2])) { a = m[1] ? +m[1] : 1; b = m[2] ? +m[2] : max; }
+    else return { groups: [], error: `無法辨識「${t}」` };
+    if (a < 1 || b < 1 || a > max || b > max) return { groups: [], error: `「${t}」超出頁數範圍（共 ${max} 頁）` };
+    const pages = [];
+    if (a <= b) for (let p = a; p <= b; p++) pages.push(p);
+    else for (let p = a; p >= b; p--) pages.push(p);       // 例如 7-3 會倒序輸出
+    groups.push({ label: a === b ? String(a) : a + '-' + b, pages });
+  }
+  return { groups, error: '' };
+}
+function splitMode() { return document.querySelector('input[name=splitMode]:checked').value; }
+function splitOutputs(groups, prefix) {
+  if (splitMode() === 'one') {
+    const label = groups.map(g => g.label).join(',');
+    const name = label.length <= 40 ? `${prefix}_p${label}.pdf` : `${prefix}_選取頁面.pdf`;
+    return [{ name, pages: groups.flatMap(g => g.pages) }];
+  }
+  const used = new Map();
+  return groups.map(g => {
+    let name = `${prefix}_p${g.label}`;
+    const c = (used.get(name) || 0) + 1; used.set(name, c);
+    if (c > 1) name += `(${c})`;
+    return { name: name + '.pdf', pages: g.pages };
+  });
+}
+function splitPrefix() {
+  return cleanName($('splitName').value, state.split ? baseName(state.split.name) : '分割').replace(/\.pdf$/, '');
+}
+
+async function setSplitFile(file) {
+  dropItem(state.split);
+  clearResults('split');
+  const it = newItem(file);
+  state.split = it;
+  $('splitName').value = baseName(file.name);
+  updateSplitUI();
+  showPreview();
+  await loadItem(it);
+  if (state.split !== it) { dropItem(it); return; }
+  updateSplitUI();
+  showPreview();
+}
+function updateSplitUI() {
+  const it = state.split, box = $('splitFile');
+  if (!it) {
+    box.className = 'splitfile empty'; box.textContent = '尚未選擇檔案';
+  } else {
+    const meta = it.loading ? '讀取中…' : it.error || it.pages + ' 頁 · ' + fmtSize(it.size);
+    box.className = 'splitfile';
+    box.innerHTML = `<span class="info"><span class="nm">${esc(it.name)}</span><span class="meta">${esc(meta)}</span></span><button class="del" type="button" aria-label="移除檔案" title="移除">×</button>`;
+  }
+  const hint = $('rangeHint'), inp = $('ranges');
+  let ok = false;
+  if (it && it.pages) {
+    const { groups, error } = parseRanges(inp.value, it.pages);
+    if (error) { hint.textContent = error; hint.className = 'hint err'; inp.classList.add('err'); }
+    else if (!groups.length) { hint.textContent = `共 ${it.pages} 頁。以逗號分隔；「5-」表示第 5 頁到最後一頁。`; hint.className = 'hint'; inp.classList.remove('err'); }
+    else {
+      const outs = splitOutputs(groups, splitPrefix());
+      const total = outs.reduce((s, o) => s + o.pages.length, 0);
+      hint.textContent = `將產生 ${outs.length} 個檔案（共 ${total} 頁）：` + outs.map(o => o.name).join('、');
+      hint.className = 'hint'; inp.classList.remove('err');
+      ok = true;
+    }
+  } else {
+    hint.textContent = '以逗號分隔；「5-」表示第 5 頁到最後一頁。'; hint.className = 'hint'; inp.classList.remove('err');
+  }
+  $('doSplit').disabled = !ok || state.busy;
+  if (state.mode === 'split') applyMarks();
+}
+$('splitFile').addEventListener('click', e => {
+  if (!e.target.closest('.del')) return;
+  dropItem(state.split); state.split = null;
+  clearResults('split');
+  updateSplitUI(); showPreview();
+});
+$('ranges').addEventListener('input', updateSplitUI);
+$('ranges').addEventListener('keydown', e => { if (e.key === 'Enter' && !$('doSplit').disabled) $('doSplit').click(); });
+$('splitName').addEventListener('input', updateSplitUI);
+document.querySelectorAll('input[name=splitMode]').forEach(r => r.addEventListener('change', updateSplitUI));
+
+$('doSplit').addEventListener('click', () => withBusy(async () => {
+  const it = state.split;
+  const { groups, error } = parseRanges($('ranges').value, it.pages);
+  if (error || !groups.length) throw new Error(error || '請輸入頁碼範圍');
+  clearResults('split');
+  const src = await loadForEdit(it);
+  const plan = splitOutputs(groups, splitPrefix());
+  const outputs = [];
+  for (let i = 0; i < plan.length; i++) {
+    say(`分割中 ${i + 1}/${plan.length}…`, 'busy');
+    const out = await PDFLib.PDFDocument.create();
+    const pages = await out.copyPages(src, plan[i].pages.map(p => p - 1));
+    pages.forEach(p => out.addPage(p));
+    outputs.push({ name: plan[i].name, bytes: await out.save() });
+  }
+  showResults('split', outputs, splitPrefix() + '_分割.zip');
+  say(`已產生 ${outputs.length} 個檔案。`, 'ok');
+}));
+
+// ===== 預覽 =====
+let pvToken = 0, pvObserver = null;
+function currentPreviewItem() {
+  return state.mode === 'split' ? state.split : state.items.find(it => it.id === state.selected) || null;
+}
+async function showPreview() {
+  const tok = ++pvToken;
+  if (pvObserver) { pvObserver.disconnect(); pvObserver = null; }
+  const it = currentPreviewItem(), box = $('pages');
+  $('pvTitle').textContent = it ? it.name : '預覽';
+  $('pvMeta').textContent = it && it.pages ? it.pages + ' 頁' : '';
+  const empty = msg => { box.innerHTML = `<p class="empty-pv">${esc(msg)}</p>`; };
+  if (!it) return empty(state.mode === 'split' ? '拖曳一個 PDF 進來，即可預覽並選擇要分割的頁面' : '點選左側的檔案，內容會顯示在這裡');
+  if (it.loading) return empty('讀取中…');
+  if (it.error || !it.doc) return empty(it.error || '無法預覽');
+  let first;
+  try { first = (await it.doc.getPage(1)).getViewport({ scale: 1 }); } catch { return; }
+  if (tok !== pvToken) return;
+  box.innerHTML = Array.from({ length: it.pages }, (_, i) =>
+    `<figure class="pg" data-n="${i + 1}"><div class="sheet" style="aspect-ratio:${first.width}/${first.height}"><canvas></canvas></div><figcaption>第 ${i + 1} 頁</figcaption></figure>`).join('');
+  box.scrollTop = 0;
+  const obs = new IntersectionObserver(entries => {
+    for (const en of entries) if (en.isIntersecting) { obs.unobserve(en.target); renderPage(it, en.target, tok); }
+  }, { root: box, rootMargin: '600px 0px' });
+  pvObserver = obs;
+  box.querySelectorAll('.pg').forEach(f => obs.observe(f));
+  if (state.mode === 'split') applyMarks();
+}
+async function renderPage(it, fig, tok) {
+  try {
+    const page = await it.doc.getPage(+fig.dataset.n);
+    if (tok !== pvToken) return;
+    const base = page.getViewport({ scale: 1 });
+    const sheet = fig.querySelector('.sheet');
+    sheet.style.aspectRatio = base.width + '/' + base.height;
+    const w = Math.min(1600, Math.max(sheet.clientWidth, 300) * Math.min(window.devicePixelRatio || 1, 2));
+    const vp = page.getViewport({ scale: w / base.width });
+    const c = fig.querySelector('canvas');
+    c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+  } catch (e) { /* 檔案已移除或切換時，忽略 */ }
+}
+function applyMarks() {
+  const figs = $('pages').querySelectorAll('.pg');
+  const it = state.split;
+  const marks = new Map();
+  if (state.mode === 'split' && it && it.pages) {
+    const { groups, error } = parseRanges($('ranges').value, it.pages);
+    if (!error) {
+      const each = splitMode() === 'each' && groups.length > 1;
+      groups.forEach((g, gi) => g.pages.forEach(p => {
+        const lab = each ? '檔' + (gi + 1) : '✓';
+        const prev = marks.get(p);
+        marks.set(p, prev && prev !== lab ? prev + '、' + lab : lab);
+      }));
+    }
+  }
+  figs.forEach(f => {
+    const n = +f.dataset.n, lab = marks.get(n);
+    f.classList.toggle('in', !!lab);
+    f.classList.toggle('out', marks.size > 0 && !lab);
+    let tag = f.querySelector('.tag');
+    if (lab) {
+      if (!tag) { tag = document.createElement('span'); tag.className = 'tag'; f.querySelector('.sheet').append(tag); }
+      tag.textContent = lab;
+    } else if (tag) tag.remove();
+  });
+}
+const zoom = $('zoom');
+function applyZoom() { $('pages').style.setProperty('--thumb', zoom.value + 'px'); }
+zoom.addEventListener('input', () => { applyZoom(); store.set('pdftool-zoom', zoom.value); });
+zoom.addEventListener('change', () => { if (currentPreviewItem()) showPreview(); });   // 放大後重新以較高解析度繪製
+
+// ===== 頁籤 =====
+function setMode(mode) {
+  state.mode = mode;
+  store.set('pdftool-mode', mode);
+  document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === mode)));
+  $('panelMerge').hidden = mode !== 'merge';
+  $('panelSplit').hidden = mode !== 'split';
+  $('dropMain').textContent = mode === 'merge' ? '拖曳多個 PDF 到這裡' : '拖曳一個 PDF 到這裡';
+  $('picker').multiple = mode === 'merge';
+  say('');
+  showPreview();
+}
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+
+// ===== 拖放與選檔 =====
+const drop = $('drop'), picker = $('picker');
+drop.addEventListener('click', () => picker.click());
+drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); picker.click(); } });
+picker.addEventListener('change', () => { addFiles(picker.files); picker.value = ''; });
+let dragDepth = 0;
+const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+window.addEventListener('dragenter', e => { if (hasFiles(e)) { dragDepth++; drop.classList.add('over'); } });
+window.addEventListener('dragleave', e => { if (hasFiles(e) && --dragDepth <= 0) { dragDepth = 0; drop.classList.remove('over'); } });
+window.addEventListener('dragover', e => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+window.addEventListener('drop', e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();                       // 整個頁面都可放下，避免瀏覽器直接開啟 PDF
+  dragDepth = 0; drop.classList.remove('over');
+  if (!state.busy) addFiles(e.dataTransfer.files);
+});
+
+// ===== 初始化 =====
+const z = store.get('pdftool-zoom');
+if (z) zoom.value = z;
+applyZoom();
+renderList();
+updateSplitUI();
+setMode(store.get('pdftool-mode') === 'split' ? 'split' : 'merge');
+if (!libsOk) say('函式庫載入失敗：請確認網路連線，或 ./js/ 路徑是否正確。', 'warn');
+}
+</script>
+</body>
